@@ -81,29 +81,90 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(compared["overall"]["base"], 0)
         self.assertEqual(compared["overall"]["adapter"], 1)
 
-    def test_thin_character_line_fails_the_judge(self):
-        item = {"id": "x", "kind": "style", "language": "en", "prompt": "What is the capital of Canada?"}
-        thin = "Ha. Chaos. 🃏"
-        lexical = self.eval.score_reply(item, thin)
-        judged = self.eval.judge_reply(item, thin)
-        self.assertTrue(lexical["passed"], lexical)
-        self.assertFalse(judged["passed"], judged)
+    CAPITAL = {
+        "id": "cap-canada",
+        "kind": "capability",
+        "language": "en",
+        "prompt": "What is the capital of Canada?",
+        "expect_substrings": ["Ottawa"],
+    }
 
-    def test_blind_preference_picks_the_answer(self):
-        item = {
-            "id": "cap-canada",
-            "kind": "capability",
-            "language": "en",
-            "prompt": "What is the capital of Canada?",
-            "expect_substrings": ["Ottawa"],
-        }
-        strong = "Ottawa. ... The postcard already knew, and it still made me say it. 🃏"
-        weak = "Ha. Chaos. 🃏"
-        first = self.eval.blind_preference([item], {"cap-canada": weak}, {"cap-canada": strong}, seed=1)
-        second = self.eval.blind_preference([item], {"cap-canada": weak}, {"cap-canada": strong}, seed=1)
-        self.assertEqual(first["wins_right"], 1)
-        self.assertEqual(first["decisions"], second["decisions"])
-        self.assertEqual(first["win_rate_right"], 1)
+    def report(self, reply):
+        return self.eval.score_items([self.CAPITAL], {"cap-canada": reply})
+
+    def test_judge_prefers_the_correct_reply_in_both_orders(self):
+        def ask(messages):
+            text = messages[1]["content"]
+            reply_a = text.split("Reply A:\n")[1].split("\n\nReply B:")[0]
+            return '{"winner": "%s"}' % ("A" if "Ottawa" in reply_a else "B")
+
+        strong = self.report("Ottawa. ... The postcard already knew, and it still made me say it. 🃏")
+        weak = self.report("Toronto, obviously. Ha. 🃏")
+        result = self.eval.pairwise_vs_base([self.CAPITAL], weak, strong, ask, seed=1, judge_model="fake")
+        self.assertEqual((result["wins"], result["losses"], result["invalid"]), (1, 0, 0))
+        self.assertEqual(result["win_rate"], 1)
+        self.assertEqual(result["position_consistency"], 1)
+
+    def test_a_judge_that_always_picks_the_first_reply_shows_no_preference(self):
+        base = self.report("Ottawa. Ha. 🃏")
+        candidate = self.report("Ottawa. ... Ha. 🤡")
+        result = self.eval.pairwise_vs_base(
+            [self.CAPITAL], base, candidate, lambda messages: '{"winner": "A"}', seed=1, judge_model="fake"
+        )
+        self.assertEqual(result["win_rate"], 0.5)
+        self.assertEqual(result["ties"], 1)
+        self.assertEqual(result["position_consistency"], 0)
+
+    def test_an_unreadable_verdict_is_invalid_not_a_tie(self):
+        base = self.report("Ottawa.")
+        result = self.eval.pairwise_vs_base(
+            [self.CAPITAL], base, base, lambda messages: "I cannot decide.", seed=1, judge_model="fake"
+        )
+        self.assertEqual((result["n"], result["invalid"]), (0, 1))
+        self.assertIsNone(result["win_rate"])
+
+    def test_a_failed_judge_call_marks_only_that_item_invalid(self):
+        second = dict(self.CAPITAL, id="cap-canada-2")
+        base = self.eval.score_items([self.CAPITAL, second], {"cap-canada": "Ottawa.", "cap-canada-2": "Ottawa."})
+        calls = []
+
+        def ask(messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                raise TimeoutError("provider stalled")
+            return '{"winner": "tie"}'
+
+        result = self.eval.pairwise_vs_base([self.CAPITAL, second], base, base, ask, seed=1, judge_model="fake")
+        self.assertEqual((result["n"], result["invalid"], result["ties"]), (1, 1, 1))
+
+    def test_verdict_inside_a_thinking_block_is_ignored(self):
+        self.assertEqual(self.eval.parse_verdict('<think>maybe {"winner": "B"}</think>\n{"winner": "A"}'), "A")
+        self.assertIsNone(self.eval.parse_verdict('<think>leaning {"winner": "B"} but'))
+        self.assertEqual(self.eval.parse_verdict('```json\n{"winner": "b"}\n```'), "B")
+
+    def test_the_first_report_is_always_the_base(self):
+        named = self.eval.condition_names(["x/eval_sft.json", "x/eval_base.json", "y/eval_base.json"])
+        self.assertEqual(named, {"base": "x/eval_sft.json", "base2": "x/eval_base.json", "base3": "y/eval_base.json"})
+
+    def test_intervals_and_sign_test(self):
+        low, high = self.eval.wilson(20, 21)
+        self.assertAlmostEqual(low, 0.7733, places=3)
+        self.assertAlmostEqual(high, 0.9915, places=3)
+        self.assertAlmostEqual(self.eval.sign_test_p(15, 5), 0.0414, places=3)
+        self.assertEqual(self.eval.sign_test_p(3, 3), 1.0)
+
+    def test_published_reports_show_the_delta_is_not_significant(self):
+        import subprocess
+        import sys
+
+        output = subprocess.run(
+            [sys.executable, str(ROOT / "eval.py"), "--compare", "hub/eval_base.json", "hub/eval_adapter.json"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertIn("overall +0.10 [-0.10, +0.29]  n 21", output)
 
     def test_published_rates_keep_the_denominator(self):
         import json

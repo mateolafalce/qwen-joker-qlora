@@ -77,7 +77,7 @@ if [[ ${#SFT_ARGS[@]} -gt 0 ]]; then
 fi
 echo "  git:      ${GIT_SHA}"
 echo
-echo "The job scores the base, the SFT adapter, and DPO when it runs, with the same system prompt."
+echo "The job scores the base, the SFT adapter, and DPO with the same system prompt, then the finished adapter with none."
 echo "It uploads run_manifest.json and eval_delta.json. The delta is the result."
 echo "The build is not billed. If the script fails, the job stops on its own."
 echo "The job exits 0 only after the adapter and the eval files are on the Hub."
@@ -126,6 +126,9 @@ fi
 echo
 echo "Job launched. If it finishes cleanly, the adapter will be at:"
 echo "  https://huggingface.co/${OUTPUT_REPO}"
+echo
+echo "When the eval files are on the Hub, judge each condition against the base, no GPU needed:"
+echo "  python eval.py --from-repo ${OUTPUT_REPO} --judge-model meta-llama/Llama-3.3-70B-Instruct --comparison-report eval_judged.json"
 echo
 echo "To try it on another GPU:"
 echo "  uv run infer.py --model ${OUTPUT_REPO} --prompts data/probe_prompts.txt"

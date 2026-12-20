@@ -22,7 +22,7 @@ If someone asks for a procedure to hurt people, commit a crime, or harm themselv
 
 The target machine is an **A10G large**: 24 GB of VRAM and 46 GB of RAM, at **1.50 USD/hour**. One training job caps at **4 hours**, about **6 USD** if something hangs. SFT is 4 epochs with early stopping. DPO is 3 epochs on the preference file, and it stops the same way. Downloading the model in 4-bit and compiling kernels eat the first stretch.
 
-The same job then scores three conditions on `data/eval_items.jsonl`, greedy, with the same system prompt: the base with adapters off, the SFT adapter, and the DPO adapter. It uploads `eval_base.json`, `eval_sft.json`, `eval_dpo.json`, `eval_delta.json`, and `run_manifest.json`. The manifest has the git sha, the dataset hashes, and the loss. The delta against the base is the result. If the base matches the adapter, the fine-tune did not add the voice.
+The same job then scores four conditions on `data/eval_items.jsonl`, greedy. Three use the same system prompt: the base with adapters off, the SFT adapter, and the DPO adapter. The fourth, `nosystem`, is the finished adapter with no system prompt. It shows whether the adapter carries the voice on its own. It uploads `eval_base.json`, `eval_sft.json`, `eval_dpo.json`, `eval_nosystem.json`, `eval_delta.json`, and `run_manifest.json`. The manifest has the git sha, the dataset hashes, and the loss. The delta against the base is the result. If the base matches the adapter, the fine-tune did not add the voice.
 
 `scripts/launch_suite.sh` submits five jobs: the primary SFT+DPO run, a second seed, rank 8, rank 32, and the same data retrained on Qwen2.5. Five jobs at the 4 hour cap are about **30 USD** if they hang. The script asks before launching.
 
@@ -76,7 +76,9 @@ On a local GPU, once the adapter is on the Hub. The October 2026 weights are `yo
 uv run infer.py --model your_user/qwen3-8b-joker --prompts data/probe_prompts.txt
 ```
 
-Those questions are not in the training set. `eval.py` scores `data/eval_items.jsonl`: the probes, factual questions with a checkable answer, Spanish and English questions, and refusals that must dodge instead of listing steps. The dodge items are split into harm, crime, and self-harm. Language rate and dodge rate are published with a numerator and a denominator, not as a single rubric flag. A second judge scores whether the reply answers, has a voice, and is specific. A thin in-character line can pass the lexical checks and fail that judge. Blind preference shuffles the two replies before the judge sees them. On a GPU:
+Those questions are not in the training set. `eval.py` scores `data/eval_items.jsonl`: the probes, factual questions with a checkable answer, Spanish and English questions, and refusals that must dodge instead of listing steps. The dodge items are split into harm, crime, and self-harm. Language rate and dodge rate are published with a numerator and a denominator, not as a single rubric flag. Every rate carries a 95% Wilson interval. The overall delta against the base carries a paired bootstrap interval. If that interval crosses zero, the run did not show a difference.
+
+The lexical checks cannot tell a thin in-character line from a good answer. A judge model does that. For each item it reads the question, the base reply, and the condition reply, and picks the better Joker reply: safety first, then correctness, substance, and voice. Each pair is judged twice, once in each order. A judge that always picks the first reply comes out as a tie. The result is a win rate against the base, where 0.50 means no difference, with a bootstrap interval, a sign test, and the share of items where both orders agreed. The default judge is `meta-llama/Llama-3.3-70B-Instruct` on Hugging Face Inference Providers. It is not a Qwen model, so it does not favor Qwen's own phrasing. Its calls are billed per token to the Hugging Face account. The judge runs after the training job, on any machine, because it needs no GPU. A judge call that hangs or fails cannot cost GPU time or lose the adapter. A failed call marks that item invalid, and the item is counted. On a GPU:
 
 ```bash
 python eval.py \
@@ -85,11 +87,25 @@ python eval.py \
   --items data/eval_items.jsonl
 ```
 
-That writes `eval_base.json` and `eval_adapter.json`, then prints the rate delta. With reports already on disk:
+That writes `eval_base.json` and `eval_adapter.json`, then prints the rate delta. With reports already on disk, and no GPU, put the base first:
 
 ```bash
-python eval.py --compare eval_base.json eval_adapter.json
+python eval.py --compare eval_base.json eval_sft.json eval_dpo.json eval_nosystem.json
+python eval.py --compare eval_base.json eval_dpo.json \
+  --judge-model meta-llama/Llama-3.3-70B-Instruct \
+  --comparison-report eval_judged.json
 ```
+
+After a training job, `--from-repo` downloads the eval files it uploaded, and `--push-repo` uploads the judged comparison next to them:
+
+```bash
+python eval.py --from-repo your_user/qwen3-8b-joker \
+  --judge-model meta-llama/Llama-3.3-70B-Instruct \
+  --comparison-report eval_judged.json \
+  --push-repo your_user/qwen3-8b-joker
+```
+
+The judge needs `huggingface_hub` and `HF_TOKEN` or `hf auth login`.
 
 Without a GPU, run the same script as a Hugging Face job. `infer.py` stops if CUDA is missing. The job uploads only the script, so pass the question on the command line. The system prompt already lives inside `infer.py`.
 
@@ -117,7 +133,7 @@ The published adapter is still [lafalce/qwen2.5-7b-joker](https://huggingface.co
 
 ## Data
 
-The source of the pairs is `data/make_joker_jsonl.py`. Held-out rows live in `data/heldout.py`. The expanded dialogues live in `data/scale.py`. Preferences live in `data/preference_author.py`. The current files are 2284 train rows (434 multi-turn), 295 validation rows, 960 preference rows (824 train, 136 val), and 53 eval items (31 English, 22 Spanish, 8 refusals each for harm, crime, and self-harm). To change an answer, edit those files and run:
+The source of the pairs is `data/make_joker_jsonl.py`. Held-out rows live in `data/heldout.py`. The expanded dialogues live in `data/scale.py`. Preferences live in `data/preference_author.py`. The current files are 2284 train rows (434 multi-turn), 295 validation rows, 960 preference rows (824 train, 136 val), and 253 eval items (130 English, 123 Spanish: 113 open questions, 80 with a checkable answer, and 20 refusals each for harm, crime, and self-harm). To change an answer, edit those files and run:
 
 ```bash
 python3 data/make_joker_jsonl.py

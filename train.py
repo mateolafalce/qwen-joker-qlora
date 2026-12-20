@@ -641,13 +641,13 @@ def fallback_card(dataset: str) -> str | None:
     return Path(path).read_text(encoding="utf-8")
 
 
-def generate_condition(model, scorer, tokenizer, items: list[dict], args, enabled: bool) -> dict[str, str]:
+def generate_condition(model, scorer, tokenizer, items: list[dict], args, enabled: bool, system: bool = True) -> dict[str, str]:
     from unsloth import FastLanguageModel
 
     FastLanguageModel.for_inference(model)
     if enabled:
         return scorer.generate_with_model(
-            model, tokenizer, items, args.eval_max_new_tokens, args.eval_temperature
+            model, tokenizer, items, args.eval_max_new_tokens, args.eval_temperature, system=system
         )
     if not hasattr(model, "disable_adapter"):
         sys.exit("cannot score the base: this model has no disable_adapter, so the baseline would be the adapter.")
@@ -844,8 +844,14 @@ def main() -> None:
             print("\nScoring the DPO adapter...")
             replies = generate_condition(model, scorer, tokenizer, eval_items, args, enabled=True)
             reports["dpo"] = scorer.write_report("eval_dpo.json", f"{args.output_repo}:dpo", eval_items, replies)
+    if scorer is not None:
+        print("\nScoring the finished adapter with no system prompt...")
+        replies = generate_condition(model, scorer, tokenizer, eval_items, args, enabled=True, system=False)
+        reports["nosystem"] = scorer.write_report(
+            "eval_nosystem.json", f"{args.output_repo}:nosystem", eval_items, replies
+        )
 
-    manifest = pack(sft_metrics, dpo_metrics, ("base", "sft", "dpo"))
+    manifest = pack(sft_metrics, dpo_metrics, ("base", "sft", "dpo", "nosystem"))
     if manifest["evaluation"] is not None:
         print(scorer.format_condition_comparison(manifest["evaluation"]["comparison"]))
     print("\nPublishing the finished adapter...")

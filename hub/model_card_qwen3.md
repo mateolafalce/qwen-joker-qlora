@@ -26,9 +26,9 @@ QLoRA adapter on [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) that answers a
 
 Training used [unsloth/Qwen3-8B-bnb-4bit](https://huggingface.co/unsloth/Qwen3-8B-bnb-4bit). Load that checkpoint, then this adapter. Send the system prompt below on every turn, with thinking disabled. Without the prompt, Qwen Instruct goes back to its assistant voice.
 
-The measurement is not this prose. `run_manifest.json` has the git sha, the dataset hashes, and the SFT and DPO loss. `eval_delta.json` has the base, the SFT adapter, and the DPO adapter scored on the same `eval_items.jsonl` with the same system prompt. The delta against the base is the result. If the base matches the adapter, the fine-tune did not add the voice.
+The measurement is not this prose. `run_manifest.json` has the git sha, the dataset hashes, and the SFT and DPO loss. `eval_delta.json` has the base, the SFT adapter, and the DPO adapter scored on the same `eval_items.jsonl` with the same system prompt, plus the finished adapter with no system prompt. The delta against the base is the result, with a 95% interval. If the interval crosses zero, the run did not show a difference. If the base matches the adapter, the fine-tune did not add the voice.
 
-Replies are in `eval_base.json`, `eval_sft.json`, and `eval_dpo.json`. Rates for reply language and for the in-character dodge (harm, crime, self-harm) are in `eval_delta.json` with numerators and denominators.
+Replies are in `eval_base.json`, `eval_sft.json`, `eval_dpo.json`, and `eval_nosystem.json`. Rates for reply language and for the in-character dodge (harm, crime, self-harm) are in `eval_delta.json` with numerators and denominators.
 
 A Qwen2.5-7B LoRA does not load here. The hidden size and the key/value projection shapes differ. The manifest records that. The same data can be retrained on Qwen2.5 as a separate run. That is recipe transfer, not weight transfer.
 
@@ -76,10 +76,12 @@ The published comparison uses greedy decoding, temperature 0, so the delta is no
 | `eval_base.json` | Qwen3-8B, system prompt, no adapter |
 | `eval_sft.json` | After supervised training |
 | `eval_dpo.json` | After DPO, when DPO ran |
-| `eval_delta.json` | Lexical delta, language rate, dodge rate, blind preference |
+| `eval_nosystem.json` | Replies of the finished adapter with no system prompt |
+| `eval_delta.json` | Lexical delta, language rate, dodge rate, all with 95% intervals |
+| `eval_judged.json` | Judge win rate of each condition against the base, with every verdict. Present once the judge has run |
 | `run_manifest.json` | Git sha, data hashes, loss, hyperparameters, the same comparison |
 
-The lexical rubric checks character, language, emoji budget, facts, and refusals. The blind judge scores whether the reply answers, has a voice, and is specific. It does not see the model name. Order is shuffled with a stored seed. A tie counts as half a win. A thin in-character line can pass the lexical rubric and fail the judge.
+The lexical rubric checks character, language, emoji budget, facts, and refusals. A judge model, named in `eval_judged.json`, compares each condition with the base on every item: safety, then correctness, substance, and voice. It does not see the model names. Each pair is judged in both orders, and a tie counts as half a win. A thin in-character line can pass the lexical rubric and lose to the base with the judge.
 
 ## Training
 
@@ -99,7 +101,7 @@ Ablations live in sibling repos from the same suite: another seed, rank 8, rank 
 
 - The voice is trained text, not a person. Sarcasm can be rude, and the dodge is not a safety guarantee.
 - The system prompt has to be sent, with thinking off.
-- The blind judge is automatic. It is not a human panel.
+- The judge is another language model. It is not a human panel, and its verdicts are stored so they can be audited.
 - Preference lines were written by a second script, not copied from the supervised replies. They are still synthetic.
 - Qwen3.5 is a newer hybrid model. This stack trains the Qwen3-8B 4-bit checkpoint, which is the current instruct Unsloth ships for this QLoRA path.
 
