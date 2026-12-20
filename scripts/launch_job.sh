@@ -39,6 +39,7 @@ SEED="${HF_SEED:-3407}"
 BATCH="${HF_BATCH:-2}"
 RUN_LABEL="${HF_RUN_LABEL:-primary}"
 BASE_MODEL="${HF_BASE_MODEL:-unsloth/Qwen3-8B-bnb-4bit}"
+JUDGE_MODEL="${HF_JUDGE_MODEL-meta-llama/Llama-3.3-70B-Instruct}"
 
 "$PYTHON" data/make_joker_jsonl.py
 "$PYTHON" scripts/check_data.py
@@ -76,8 +77,10 @@ if [[ ${#SFT_ARGS[@]} -gt 0 ]]; then
   echo "  sft:      https://huggingface.co/${SFT_REPO}"
 fi
 echo "  git:      ${GIT_SHA}"
+echo "  judge:    ${JUDGE_MODEL:-none}  (Inference Providers, billed per token on the same account)"
 echo
-echo "The job scores the base, the SFT adapter, and DPO when it runs, with the same system prompt."
+echo "The job scores the base, the SFT adapter, and DPO with the same system prompt, then the finished adapter with none."
+echo "The judge compares each of them with the base, item by item, in both orders."
 echo "It uploads run_manifest.json and eval_delta.json. The delta is the result."
 echo "The build is not billed. If the script fails, the job stops on its own."
 echo "The job exits 0 only after the adapter and the eval files are on the Hub."
@@ -120,6 +123,7 @@ fi
   --train-sha "$TRAIN_SHA" \
   --val-sha "$VAL_SHA" \
   --preferences-sha "$PREF_SHA" \
+  --judge-model "$JUDGE_MODEL" \
   "${SFT_ARGS[@]}" \
   "${SKIP_DPO[@]}"
 
