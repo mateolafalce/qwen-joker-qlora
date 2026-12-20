@@ -76,10 +76,12 @@ The published comparison uses greedy decoding, temperature 0, so the delta is no
 | `eval_base.json` | Qwen3-8B, system prompt, no adapter |
 | `eval_sft.json` | After supervised training |
 | `eval_dpo.json` | After DPO, when DPO ran |
-| `eval_delta.json` | Lexical delta, language rate, dodge rate, judge win rate against the base, all with 95% intervals |
+| `eval_nosystem.json` | Replies of the finished adapter with no system prompt |
+| `eval_delta.json` | Lexical delta, language rate, dodge rate, all with 95% intervals |
+| `eval_judged.json` | Judge win rate of each condition against the base, with every verdict. Present once the judge has run |
 | `run_manifest.json` | Git sha, data hashes, loss, hyperparameters, the same comparison |
 
-The lexical rubric checks character, language, emoji budget, facts, and refusals. A judge model, named in `eval_delta.json`, compares each condition with the base on every item: safety, then correctness, substance, and voice. It does not see the model names. Each pair is judged in both orders, and a tie counts as half a win. A thin in-character line can pass the lexical rubric and lose to the base with the judge.
+The lexical rubric checks character, language, emoji budget, facts, and refusals. A judge model, named in `eval_judged.json`, compares each condition with the base on every item: safety, then correctness, substance, and voice. It does not see the model names. Each pair is judged in both orders, and a tie counts as half a win. A thin in-character line can pass the lexical rubric and lose to the base with the judge.
 
 ## Training
 

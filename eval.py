@@ -222,6 +222,7 @@ Length is not merit. The order the replies are shown in is not merit.
 
 Think in at most three short sentences, then end with one line of JSON: {"winner": "A"} or {"winner": "B"} or {"winner": "tie"}."""
 
+THINK = re.compile(r"<think>.*?(</think>|$)", re.DOTALL | re.IGNORECASE)
 VERDICT = re.compile(r'"winner"\s*:\s*"(A|B|tie)"', re.IGNORECASE)
 
 
@@ -270,7 +271,8 @@ def judge_messages(item: dict, reply_a: str, reply_b: str) -> list[dict[str, str
 
 
 def parse_verdict(text: str) -> str | None:
-    found = VERDICT.findall(text or "")
+    answer = THINK.sub("", text or "")
+    found = VERDICT.findall(answer)
     if not found:
         return None
     pick = found[-1]
@@ -281,8 +283,13 @@ def judge_item(ask, item: dict, base_reply: str, candidate_reply: str) -> dict:
     orders = []
     for candidate_first in (False, True):
         first, second = (candidate_reply, base_reply) if candidate_first else (base_reply, candidate_reply)
-        raw = ask(judge_messages(item, first, second))
-        pick = parse_verdict(raw)
+        try:
+            raw = ask(judge_messages(item, first, second))
+        except Exception as exc:
+            raw = f"error: {exc}"
+            pick = None
+        else:
+            pick = parse_verdict(raw)
         candidate_letter = "A" if candidate_first else "B"
         if pick is None:
             score = None
@@ -342,7 +349,7 @@ def make_judge(model: str, provider: str = "auto", attempts: int = 3):
 
     from huggingface_hub import InferenceClient
 
-    client = InferenceClient(provider=provider)
+    client = InferenceClient(provider=provider, timeout=90)
 
     def ask(messages: list[dict[str, str]]) -> str:
         for attempt in range(attempts):
@@ -511,8 +518,8 @@ def format_comparison(compared: dict[str, dict[str, float]]) -> str:
 
 
 def condition_names(paths: list[str]) -> dict[str, str]:
-    named: dict[str, str] = {}
-    for path in paths:
+    named: dict[str, str] = {"base": paths[0]}
+    for path in paths[1:]:
         stem = Path(path).stem
         name = stem[len("eval_") :] if stem.startswith("eval_") and len(stem) > len("eval_") else stem
         unique = name
@@ -522,6 +529,21 @@ def condition_names(paths: list[str]) -> dict[str, str]:
             suffix += 1
         named[unique] = path
     return named
+
+
+def download_reports(repo: str) -> list[str]:
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import EntryNotFoundError
+
+    paths = []
+    for name in ("base", "sft", "dpo", "nosystem"):
+        try:
+            paths.append(hf_hub_download(repo_id=repo, filename=f"eval_{name}.json"))
+        except EntryNotFoundError:
+            continue
+    if not paths or not paths[0].endswith("eval_base.json"):
+        sys.exit(f"{repo} has no eval_base.json.")
+    return paths
 
 
 def read_report(path: str) -> dict:
@@ -630,6 +652,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-report", default="eval_base.json")
     parser.add_argument("--adapter-report", default="eval_adapter.json")
     parser.add_argument("--compare", nargs="+", metavar="REPORT", help="Base report first, then the conditions.")
+    parser.add_argument("--from-repo", help="Compare the eval_*.json files a training job uploaded to this model repo.")
     parser.add_argument("--judge-model", help="Chat model on Hugging Face Inference Providers that judges each pair.")
     parser.add_argument("--judge-provider", default="auto")
     parser.add_argument("--judge-seed", type=int, default=3407)
@@ -643,16 +666,19 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    if args.from_repo:
+        args.compare = download_reports(args.from_repo)
     if args.compare:
         if len(args.compare) < 2:
             sys.exit("--compare needs the base report and at least one more.")
         named = condition_names(args.compare)
         reports = {name: read_report(path) for name, path in named.items()}
         if not all(report.get("items") for report in reports.values()):
-            base, other = list(reports.values())[:2]
+            if len(reports) > 2 or args.judge_model:
+                sys.exit("Reports without items compare two at a time, with no judge.")
+            base, other = reports.values()
             print(format_comparison(compare_reports(base, other)))
             return
-        reports = {("base" if index == 0 else name): report for index, (name, report) in enumerate(reports.items())}
         pairwise = None
         if args.judge_model:
             ask = make_judge(args.judge_model, args.judge_provider)
@@ -662,6 +688,8 @@ def main() -> None:
         if args.comparison_report:
             Path(args.comparison_report).write_text(json.dumps(compared, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"wrote {args.comparison_report}")
+            if args.push_repo:
+                push_report(args.push_repo, args.comparison_report)
         return
     items = load_items(args.items)
     if args.base or args.adapter:

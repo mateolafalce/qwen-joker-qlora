@@ -212,8 +212,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--eval-temperature", type=float, default=0.0)
     parser.add_argument("--eval-max-new-tokens", type=int, default=280)
     parser.add_argument("--judge-seed", type=int, default=3407)
-    parser.add_argument("--judge-model", default="", help="Inference Providers chat model that judges each condition against the base. Empty skips it.")
-    parser.add_argument("--judge-provider", default="auto")
     parser.add_argument("--sft-repo", default="", help="Repo that keeps the SFT adapter when DPO continues.")
     parser.add_argument("--run-label", default="primary")
     parser.add_argument("--git-sha", default="unknown")
@@ -677,23 +675,13 @@ def upload_json(repo: str, name: str, payload: dict) -> None:
     )
 
 
-def judge_condition(scorer, ask, items: list[dict], reports: dict, name: str, args) -> dict:
-    print(f"\nJudging {name} against the base with {args.judge_model}...")
-    try:
-        return scorer.pairwise_vs_base(items, reports["base"], reports[name], ask, args.judge_seed, args.judge_model)
-    except Exception as exc:
-        logger.error("judge failed on %s: %s", name, exc)
-        return {"judge_model": args.judge_model, "error": str(exc)}
-
-
-def evaluation_payload(scorer, reports: dict, items: list[dict], args, pairwise: dict) -> dict:
+def evaluation_payload(scorer, reports: dict, items: list[dict], args) -> dict:
     return {
         "temperature": args.eval_temperature,
         "max_new_tokens": args.eval_max_new_tokens,
         "judge_seed": args.judge_seed,
-        "judge_model": args.judge_model or None,
         "items": len(items),
-        "comparison": scorer.compare_conditions(reports, seed=args.judge_seed, pairwise=pairwise),
+        "comparison": scorer.compare_conditions(reports, seed=args.judge_seed),
     }
 
 
@@ -788,13 +776,9 @@ def main() -> None:
     scorer = None
     eval_items = None
     reports: dict[str, dict] = {}
-    pairwise: dict[str, dict] = {}
-    ask = None
     if args.eval_items:
         scorer = load_scorer(args.dataset)
         eval_items = load_eval_items(args.eval_items, args.eval_data_files)
-        if args.judge_model:
-            ask = scorer.make_judge(args.judge_model, args.judge_provider)
         print("\nScoring the base with the same system prompt and no adapter...")
         replies = generate_condition(model, scorer, tokenizer, eval_items, args, enabled=False)
         reports["base"] = scorer.write_report("eval_base.json", f"{args.base_model}:base", eval_items, replies)
@@ -804,7 +788,7 @@ def main() -> None:
         evaluation = None
         if scorer is not None and reports:
             chosen = {name: reports[name] for name in names if name in reports}
-            evaluation = evaluation_payload(scorer, chosen, eval_items, args, pairwise)
+            evaluation = evaluation_payload(scorer, chosen, eval_items, args)
         return build_manifest(
             git_sha=args.git_sha,
             base_model=args.base_model,
@@ -828,8 +812,6 @@ def main() -> None:
         print("\nScoring the SFT adapter...")
         replies = generate_condition(model, scorer, tokenizer, eval_items, args, enabled=True)
         reports["sft"] = scorer.write_report("eval_sft.json", f"{sft_destination}:sft", eval_items, replies)
-        if ask is not None:
-            pairwise["sft"] = judge_condition(scorer, ask, eval_items, reports, "sft", args)
         resume_training(model)
     sft_manifest = pack(sft_metrics, None, ("base", "sft"))
     print("\n[4/5] Publishing the SFT adapter before DPO...")
@@ -862,16 +844,12 @@ def main() -> None:
             print("\nScoring the DPO adapter...")
             replies = generate_condition(model, scorer, tokenizer, eval_items, args, enabled=True)
             reports["dpo"] = scorer.write_report("eval_dpo.json", f"{args.output_repo}:dpo", eval_items, replies)
-            if ask is not None:
-                pairwise["dpo"] = judge_condition(scorer, ask, eval_items, reports, "dpo", args)
     if scorer is not None:
         print("\nScoring the finished adapter with no system prompt...")
         replies = generate_condition(model, scorer, tokenizer, eval_items, args, enabled=True, system=False)
         reports["nosystem"] = scorer.write_report(
             "eval_nosystem.json", f"{args.output_repo}:nosystem", eval_items, replies
         )
-        if ask is not None:
-            pairwise["nosystem"] = judge_condition(scorer, ask, eval_items, reports, "nosystem", args)
 
     manifest = pack(sft_metrics, dpo_metrics, ("base", "sft", "dpo", "nosystem"))
     if manifest["evaluation"] is not None:

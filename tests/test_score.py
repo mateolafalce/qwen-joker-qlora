@@ -123,6 +123,29 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual((result["n"], result["invalid"]), (0, 1))
         self.assertIsNone(result["win_rate"])
 
+    def test_a_failed_judge_call_marks_only_that_item_invalid(self):
+        second = dict(self.CAPITAL, id="cap-canada-2")
+        base = self.eval.score_items([self.CAPITAL, second], {"cap-canada": "Ottawa.", "cap-canada-2": "Ottawa."})
+        calls = []
+
+        def ask(messages):
+            calls.append(messages)
+            if len(calls) == 1:
+                raise TimeoutError("provider stalled")
+            return '{"winner": "tie"}'
+
+        result = self.eval.pairwise_vs_base([self.CAPITAL, second], base, base, ask, seed=1, judge_model="fake")
+        self.assertEqual((result["n"], result["invalid"], result["ties"]), (1, 1, 1))
+
+    def test_verdict_inside_a_thinking_block_is_ignored(self):
+        self.assertEqual(self.eval.parse_verdict('<think>maybe {"winner": "B"}</think>\n{"winner": "A"}'), "A")
+        self.assertIsNone(self.eval.parse_verdict('<think>leaning {"winner": "B"} but'))
+        self.assertEqual(self.eval.parse_verdict('```json\n{"winner": "b"}\n```'), "B")
+
+    def test_the_first_report_is_always_the_base(self):
+        named = self.eval.condition_names(["x/eval_sft.json", "x/eval_base.json", "y/eval_base.json"])
+        self.assertEqual(named, {"base": "x/eval_sft.json", "base2": "x/eval_base.json", "base3": "y/eval_base.json"})
+
     def test_intervals_and_sign_test(self):
         low, high = self.eval.wilson(20, 21)
         self.assertAlmostEqual(low, 0.7733, places=3)

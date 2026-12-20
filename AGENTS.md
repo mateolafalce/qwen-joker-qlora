@@ -18,7 +18,7 @@ QLoRA fine-tune of Qwen3-8B so it answers as the Joker. The base model stays fro
 - `data/system_prompt.txt` is the system prompt. The same text must appear in `infer.py`, `eval.py`, and `notebook.ipynb`. `scripts/check_data.py` fails the run if they drift.
 - `data/probe_prompts.txt` holds questions that must stay out of train and val. They also appear in `data/eval_items.jsonl`.
 - `train.py` is the Hugging Face Job script. It runs SFT with early stopping, then DPO, and exits 0 only after the adapter is on the Hub.
-- `eval.py` scores generated replies. Generation needs a GPU. Comparing report files does not. The published result is the delta of base, SFT, DPO, and the finished adapter with no system prompt against the base, with 95% intervals, plus a judge model's pairwise win rate against the base, judged in both orders. The judge runs on Inference Providers and needs `HF_TOKEN`. `scripts/apply_eval_reports.py` writes a delta and a few probe replies into `hub/model_card.md`.
+- `eval.py` scores generated replies. Generation needs a GPU. Comparing report files does not. The published result is the delta of base, SFT, DPO, and the finished adapter with no system prompt against the base, with 95% intervals, plus a judge model's pairwise win rate against the base, judged in both orders. The training job does not run the judge. Run `eval.py --from-repo REPO --judge-model MODEL` after it, on any machine with `HF_TOKEN`. Judge calls are billed on Inference Providers. `scripts/apply_eval_reports.py` writes a delta and a few probe replies into `hub/model_card.md`.
 - `notebook.ipynb` is what Colab and Kaggle open from the model repo. The system prompt in it must match `data/system_prompt.txt`.
 - `hub/coverage.py` turns those reports, and the measured A10G job, into model-card text. `scripts/publish_gguf.py` uploads a GGUF only after a merged checkpoint exists in another repo.
 - `requirements.train.txt` and the `uv` blocks pin the same stack. `Dockerfile` installs that file on the PyTorch 2.6 CUDA 12.4 image.
@@ -35,7 +35,7 @@ QLoRA fine-tune of Qwen3-8B so it answers as the Joker. The base model stays fro
 HF_USER=your_user ./scripts/launch_job.sh
 ```
 
-`HF_YES=1` skips the spend prompt. Optional overrides: `HF_OUTPUT_REPO`, `HF_DATASET_REPO`, `HF_TIMEOUT`, `HF_EPOCHS`, `HF_DPO_EPOCHS`, `HF_SKIP_DPO`, `HF_LORA_R`, `HF_LORA_ALPHA`, `HF_SEED`, `HF_BATCH`, `HF_RUN_LABEL`, `HF_BASE_MODEL`, `HF_JUDGE_MODEL` (empty skips the judge).
+`HF_YES=1` skips the spend prompt. Optional overrides: `HF_OUTPUT_REPO`, `HF_DATASET_REPO`, `HF_TIMEOUT`, `HF_EPOCHS`, `HF_DPO_EPOCHS`, `HF_SKIP_DPO`, `HF_LORA_R`, `HF_LORA_ALPHA`, `HF_SEED`, `HF_BATCH`, `HF_RUN_LABEL`, `HF_BASE_MODEL`.
 
 `scripts/check_conventional_commits.py` checks `HEAD` by default. Pass `--rev-range base..head` and `--title` to check a pull request the same way CI does.
 
